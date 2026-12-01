@@ -12,6 +12,10 @@ if [[ ! -x "$python" ]]; then
 fi
 
 cd "$repo_root"
+# Git exports GIT_DIR and friends to hooks; tests that build throwaway repos would
+# otherwise act on this repository instead.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
 if "$python" -m unittest discover -v; then
     echo "[pre-push] Unittest discovery passed."
 else

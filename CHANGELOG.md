@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Security
+
+- Updated dependencies with moderate or low advisories found by the 2026-12-01 OSV scan: fpdf2.
+
 ### Added
 
 - The pre-commit hook also runs `ruff check --select F401` on staged Python files so unused imports and stale re-exports cannot regrow (skipped with a notice when ruff is not installed).
@@ -25,6 +29,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Fixed
 
+- The pre-push hook clears inherited git environment variables before running tests, so throwaway test repos no longer act on this repository.
 - Invoice generation and regeneration share explicit DB/PDF/CSV write outcomes. A failed regeneration DB commit preserves the previous PDF, and CSV failures no longer report a successful ledger update.
 - The local summary server's log (`--summarize-weeks`) now defaults to `.logs/zd-summary-server.log` in the project instead of `/tmp`; `ZD_SUMMARY_LOG` and `weekly_summaries.log_path` still override it.
 - `zd` closes its SQLite connections when each command's `with` block ends instead of leaving them to garbage collection (no more unclosed-database ResourceWarnings).
