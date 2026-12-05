@@ -2,13 +2,10 @@
 import tests  # noqa: F401 - HOME/log isolation guard
 import json
 import os
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import click
 import zd
-import zd_summary as summary_impl
 from tests.zd_invoice_fixture import ZdInvoiceFixtureMixin
 
 class ZdWeeklySummaryTests(ZdInvoiceFixtureMixin, unittest.TestCase):
@@ -67,60 +64,6 @@ class ZdWeeklySummaryTests(ZdInvoiceFixtureMixin, unittest.TestCase):
 
         config["zd"]["weekly_summaries"]["timeout_seconds"] = 5
         self.assertEqual(zd._weekly_summary_config(config)["timeout_seconds"], 5.0)
-
-    def test_weekly_summary_config_migrates_gemma_and_preserves_custom_settings(self):
-        config = {
-            "zd": {
-                "weekly_summaries": {
-                    "enabled": True,
-                    "base_url": "http://127.0.0.1:8001",
-                    "model": "gemma-4-e2b",
-                    "model_path": "/models/gemma-4-e2b.gguf",
-                    "server_path": "/custom/qwen/llama-server",
-                    "log_path": "/private/summary.log",
-                    "timeout_seconds": 12,
-                }
-            }
-        }
-
-        settings = zd._weekly_summary_config(config)
-
-        self.assertEqual(settings["model"], "qwen4-35b")
-        self.assertEqual(settings["model_path"], summary_impl.LOCAL_SUMMARY_MODEL_PATH)
-        self.assertEqual(settings["base_url"], "http://127.0.0.1:8001")
-        self.assertEqual(settings["server_path"], "/custom/qwen/llama-server")
-        self.assertEqual(settings["log_path"], "/private/summary.log")
-        self.assertEqual(settings["timeout_seconds"], 12.0)
-
-        config["zd"]["weekly_summaries"].update(
-            model="custom-summary-alias", model_path="/models/custom-qwen.gguf"
-        )
-        custom = zd._weekly_summary_config(config)
-        self.assertEqual(custom["model"], "custom-summary-alias")
-        self.assertEqual(custom["model_path"], "/models/custom-qwen.gguf")
-
-        with patch.object(summary_impl, "LOCAL_SUMMARY_MODEL", "gemma-env-override"), \
-             patch.object(summary_impl, "LOCAL_SUMMARY_MODEL_PATH", "/models/gemma-env.gguf"):
-            env_legacy = summary_impl._weekly_summary_config({})
-        self.assertEqual(env_legacy["model"], summary_impl.QWEN4_MODEL_ALIAS)
-        self.assertEqual(env_legacy["model_path"], summary_impl.QWEN4_MODEL_PATH)
-
-    def test_default_qwen_model_path_uses_only_a_valid_current_snapshot_ref(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            repo = Path(tmpdir) / "models--ggml-org--Qwen4-35B-A3B-GGUF"
-            (repo / "refs").mkdir(parents=True)
-            (repo / "snapshots" / ("a" * 40)).mkdir(parents=True)
-            (repo / "refs" / "main").write_text("a" * 40, encoding="ascii")
-
-            model_path = summary_impl._default_qwen_model_path(repo)
-
-            self.assertEqual(
-                model_path,
-                str(repo / "snapshots" / ("a" * 40)
-                    / "Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf"),
-            )
-            (repo / "refs" / "main").write_text("../../outside", encoding="ascii")
-            self.assertIsNone(summary_impl._default_qwen_model_path(repo))
 
     def test_group_sessions_by_week_falls_back_when_summary_provider_fails(self):
         sessions = [
@@ -236,46 +179,32 @@ class ZdWeeklySummaryTests(ZdInvoiceFixtureMixin, unittest.TestCase):
         self.assertEqual(line_items[0]["hours"], 3.0)  # 2026 week first
         self.assertEqual(line_items[1]["hours"], 5.0)  # 2032 week second
 
-    def test_local_qwen_summary_uses_structured_output_and_qwen_settings(self):
+    def test_local_gemma_summary_hits_configured_base_url_and_model(self):
         sessions = [
             {"work_date": "2026-04-06", "hours": 1.0, "rate": 100.0, "notes": "reviewed evidence"},
         ]
 
         response = Mock()
         response.read.return_value = json.dumps(
-            {
-                "choices": [
-                    {"message": {"content": json.dumps({"summary": "Evidence review"})}}
-                ]
-            }
+            {"choices": [{"message": {"content": "Evidence review"}}]}
         ).encode("utf-8")
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=None)
 
-        with patch.object(summary_impl, "_urlopen_loopback", return_value=response) as mock_urlopen:
-            summary = zd.summarize_week_with_local_qwen("Apr 6", sessions)
+        with patch.object(zd.urllib.request, "urlopen", return_value=response) as mock_urlopen:
+            summary = zd.summarize_week_with_local_gemma("Apr 6", sessions)
 
         self.assertEqual(summary, "Evidence review")
         request = mock_urlopen.call_args.args[0]
-        # The default alias is also passed to the locally spawned server.
+        # Defaults: base_url = http://127.0.0.1:8086 (auto-spawned llama-server
+        # for the small gemma-e2b GGUF), model = "summarizer" (the --alias
+        # passed to llama-server). Both are overridable via env or config.
         self.assertEqual(request.full_url, "http://127.0.0.1:8086/v1/chat/completions")
         payload = json.loads(request.data.decode("utf-8"))
-        self.assertEqual(payload["model"], "qwen4-35b")
+        self.assertEqual(payload["model"], "summarizer")
         self.assertIn("reviewed evidence", payload["messages"][1]["content"])
-        self.assertEqual(payload["temperature"], 0.7)
-        self.assertEqual(payload["top_p"], 0.8)
-        self.assertEqual(payload["top_k"], 20)
-        self.assertEqual(payload["min_p"], 0.0)
-        self.assertEqual(payload["presence_penalty"], 1.5)
-        self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": False})
-        self.assertEqual(payload["response_format"]["type"], "json_schema")
-        self.assertTrue(payload["response_format"]["json_schema"]["strict"])
-        self.assertEqual(
-            payload["response_format"]["json_schema"]["schema"]["required"],
-            ["summary"],
-        )
 
-    def test_qwen_summary_requires_notes_and_response_content(self):
+    def test_local_gemma_summary_requires_notes_and_content(self):
         empty_notes_sessions = [
             {"work_date": "2026-04-06", "hours": 1.0, "rate": 100.0, "notes": "   "},
         ]
@@ -287,67 +216,11 @@ class ZdWeeklySummaryTests(ZdInvoiceFixtureMixin, unittest.TestCase):
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=None)
 
-        with patch.object(summary_impl, "_urlopen_loopback", return_value=response):
+        with patch.object(zd.urllib.request, "urlopen", return_value=response):
             with self.assertRaises(zd.WeekSummaryError) as ctx:
-                zd.summarize_week_with_local_qwen(
+                zd.summarize_week_with_local_gemma(
                     "Apr 6",
                     [{"work_date": "2026-04-06", "hours": 1.0, "rate": 100.0, "notes": "reviewed evidence"}],
                 )
+
         self.assertIn("missing content", str(ctx.exception))
-
-    def test_legacy_gemma_api_keeps_the_old_keyword_signature(self):
-        sessions = [
-            {"work_date": "2026-04-06", "hours": 1.0, "rate": 100.0, "notes": "synthetic note"},
-        ]
-        response = Mock()
-        response.read.return_value = json.dumps(
-            {"choices": [{"message": {"content": json.dumps({"summary": "Evidence review"})}}]}
-        ).encode("utf-8")
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=None)
-
-        with patch.object(summary_impl, "_urlopen_loopback", return_value=response) as mock_urlopen:
-            summary = zd.summarize_week_with_local_gemma(
-                "Apr 6",
-                sessions,
-                base_url="http://127.0.0.1:8086",
-                model="gemma-legacy-alias",
-                timeout=9,
-            )
-
-        self.assertEqual(summary, "Evidence review")
-        request = mock_urlopen.call_args.args[0]
-        payload = json.loads(request.data.decode("utf-8"))
-        self.assertEqual(payload["model"], "qwen4-35b")
-        self.assertEqual(mock_urlopen.call_args.kwargs["timeout"], 9)
-
-    def test_qwen_summary_never_calls_a_non_loopback_endpoint(self):
-        sessions = [
-            {"work_date": "2026-04-06", "hours": 1.0, "rate": 100.0, "notes": "synthetic note"},
-        ]
-        with patch.object(summary_impl, "_urlopen_loopback") as mock_urlopen:
-            with self.assertRaises(zd.WeekSummaryError):
-                zd.summarize_week_with_local_qwen(
-                    "Apr 6", sessions, base_url="http://192.168.1.50:8086"
-                )
-        mock_urlopen.assert_not_called()
-
-    def test_loopback_url_requires_plain_http_without_credentials(self):
-        self.assertTrue(zd._is_loopback_url("http://127.0.0.1:8086"))
-        self.assertTrue(zd._is_loopback_url("http://[::1]:8086"))
-        self.assertFalse(zd._is_loopback_url("https://127.0.0.1:8086"))
-        self.assertFalse(zd._is_loopback_url("http://user:pass@127.0.0.1:8086"))
-        self.assertFalse(zd._is_loopback_url("http://127.evil.example:8086"))
-
-    def test_loopback_requests_bypass_configured_http_proxies(self):
-        opener = Mock()
-        request = object()
-        with patch.object(
-            summary_impl.urllib.request, "build_opener", return_value=opener
-        ) as build_opener:
-            summary_impl._urlopen_loopback(request, timeout=3)
-
-        handler = build_opener.call_args.args[0]
-        self.assertIsInstance(handler, summary_impl.urllib.request.ProxyHandler)
-        self.assertEqual(handler.proxies, {})
-        opener.open.assert_called_once_with(request, timeout=3)

@@ -25,7 +25,7 @@ from zd_invoice_write import (
 @click.option(
     "--summarize-weeks",
     is_flag=True,
-    help="Use local Qwen4 to add one-line summaries to weekly line items.",
+    help="Use local Gemma to add one-line summaries to weekly line items.",
 )
 @click.option(
     "--flat",
@@ -114,12 +114,13 @@ def cmd_invoice(client, invoice_date, invoice_month, summarize_weeks, flat_amoun
         host, _port = zd._parse_host_port(summary_settings["base_url"])
         if not zd._is_loopback_host(host):
             click.echo(
-                f"  ⚠  Weekly summaries require a loopback endpoint; "
-                f"the configured endpoint ({summary_settings['base_url']}) will be rejected."
+                f"  ⚠  Weekly summaries are configured to use a non-local endpoint "
+                f"({summary_settings['base_url']}). Client session notes will be "
+                "sent off this machine to generate summaries."
             )
 
     def _summary_func(label, week_sessions):
-        return zd.summarize_week_with_local_qwen(
+        return zd.summarize_week_with_local_gemma(
             label,
             week_sessions,
             base_url=summary_settings["base_url"],
@@ -396,7 +397,7 @@ def cmd_invoice(client, invoice_date, invoice_month, summarize_weeks, flat_amoun
             # down when we exit, so no orphan server lingers.
             summary_func = _summary_func if effective_summarize_weeks else None
             if effective_summarize_weeks:
-                click.echo("  Summarizing weekly line items with local Qwen4 model...")
+                click.echo("  Summarizing weekly line items with local Gemma model...")
                 try:
                     with zd._summary_server_context(summary_settings):
                         line_items = zd.group_sessions_by_week(sessions, summary_provider=summary_func)

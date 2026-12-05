@@ -24,7 +24,7 @@ Run this project through `./invoice-wrapper` or the project virtual environment.
 - PDF invoice generation that integrates with invoice.py
 - Month-scoped invoicing for a single client (`zd invoice acme --month 2026-04`)
 - Flat-rate invoicing for a fixed amount instead of hours×rate (`zd invoice acme --flat 1500 --description "Monthly retainer"`)
-- Optional local Qwen4 weekly summaries for invoice line items (`--summarize-weeks`)
+- Optional local Gemma weekly summaries for invoice line items (`--summarize-weeks`)
 - Regenerate invoices after config or data corrections (`--regenerate`)
 - Sync paid status back to invoice.py's CSV ledger, with an explicit paid date (`zd paid 2026-0001 --date 2026-05-01`)
 - Reconcile the CSV ledger back to the authoritative DB (`zd reconcile [--fix]`)
@@ -161,7 +161,7 @@ zd invoice acme
 # Generate a month-scoped invoice for one client
 zd invoice acme --month 2026-04 --date 2026-04-30
 
-# Generate month-scoped invoice with local Qwen4 weekly summaries
+# Generate month-scoped invoice with local Gemma weekly summaries
 zd invoice acme --month 2026-04 --date 2026-04-30 --summarize-weeks
 
 # Bill a fixed amount instead of hours×rate (e.g. a flat monthly retainer)
@@ -196,33 +196,33 @@ zd invoice --help
 
 Sessions are grouped into weekly line items (Monday-anchored, year-inclusive so weeks in different years never merge), but each line item is *labelled* with the dates actually worked: `Aug 5`, `Aug 3-7`, `Aug 31-Sep 2`. A label therefore never shows a date outside the invoiced period — a weekend-only week at the start of a month reads `Aug 1-2`, not `Week of Jul 27`.
 
-`--summarize-weeks` adds one-line weekly summaries to invoice line items through a local Qwen4 server. zd starts the configured Qwen4-compatible `llama-server` when needed and stops only the process it started. Summaries use strict JSON-schema output with reasoning disabled. Client notes go directly to unauthenticated HTTP loopback URLs; proxy settings are bypassed, and non-loopback endpoints are rejected with plain week labels as the fallback. You can enable summaries by default in `~/.invoice_config.json`:
+`--summarize-weeks` adds one-line weekly summaries to invoice line items via a local OpenAI-compatible Gemma server. zd auto-starts the server when needed (`llama-server` serving a small Gemma GGUF) and shuts it down again on exit, so there is no manual server-management step. You can enable summaries by default in `~/.invoice_config.json`:
 
 ```json
 "zd": {
   "weekly_summaries": {
     "enabled": true,
     "base_url": "http://127.0.0.1:8086",
-    "model": "qwen4-35b",
-    "server_path": "/Users/you/Documents/Projects/LLM/.build/llama.cpp/build/bin/llama-server",
+    "model": "summarizer",
+    "model_path": "/Users/you/models/narrator-bench/gemma-e2b/gemma-4-E2B-it-Q4_K_M.gguf",
     "log_path": "/Users/you/Documents/Projects/invoice/.logs/zd-summary-server.log",
     "timeout_seconds": 30
   }
 }
 ```
 
-When `model_path` is omitted, zd resolves Qwen4's first Q8_0 shard from the current cached Hugging Face snapshot and verifies the other two shards are present. It does not download models. Set `model_path` only to use another local GGUF. The default model alias is `qwen4-35b`; the server uses an 8K context and disables Qwen's thinking mode for this short summary task.
+`model_path` points at a GGUF weights file. The default is a small Gemma 4 E2B (~2B active params, ~3GB at Q4_K_M) — fast enough that cold-starting the server per `zd invoice` run is unobtrusive, small enough that nothing lingers when zd exits.
 
 Requirements:
 
-- A Qwen4-compatible llama.cpp build. The default `server_path` is the local source build under `~/Documents/Projects/LLM/.build/llama.cpp/build/bin/llama-server`; set `server_path` or `ZD_SUMMARY_SERVER_BIN` for another verified build.
-- The cached `ggml-org/Qwen4-35B-A3B-GGUF` Q8_0 model. No server or model is downloaded automatically.
+- `llama-server` (current llama.cpp) on PATH. macOS: `brew install llama.cpp`.
+- A GGUF weights file at `model_path`.
 
-If a server is already responding at `base_url` when zd starts, zd uses it without shutting it down (that server belongs to someone else). If spawning fails, or if `/health` does not respond within the startup timeout, invoice generation falls back to the plain date-range labels. Structured output errors also fall back to plain labels.
+If a server is already responding at `base_url` when zd starts, zd will use it instead of spawning a new one (and won't shut it down at the end — that server belongs to someone else). If spawning fails, or if `/health` doesn't respond within the startup timeout, zd aborts cleanly. If the summary API call fails for any other reason, invoice generation falls back to the plain date-range labels.
 
 `log_path` defaults to the project's gitignored `.logs/zd-summary-server.log` (created `0600`; it can hold session notes sent for summarization).
 
-Environment overrides: `ZD_SUMMARY_BASE_URL`, `ZD_SUMMARY_MODEL`, `ZD_SUMMARY_MODEL_PATH`, `ZD_SUMMARY_SERVER_BIN`, `ZD_SUMMARY_LOG`, `ZD_SUMMARY_TIMEOUT`.
+Environment overrides: `ZD_SUMMARY_BASE_URL`, `ZD_SUMMARY_MODEL`, `ZD_SUMMARY_MODEL_PATH`, `ZD_SUMMARY_LOG`, `ZD_SUMMARY_TIMEOUT`.
 
 ### Flat-rate invoicing
 

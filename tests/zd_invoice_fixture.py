@@ -47,7 +47,7 @@ class ZdInvoiceFixtureMixin:
                 "weekly_summaries": {
                     "enabled": False,
                     "base_url": "http://127.0.0.1:8001",
-                    "model": "qwen4-35b",
+                    "model": "mlx-community/gemma-4-26b-a4b-it-4bit",
                     "timeout_seconds": 30,
                 }
             },

@@ -16,9 +16,6 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Changed
 
-- Weekly invoice summaries now use cached Qwen4 Q8_0 with strict JSON-schema output and thinking disabled. Existing Gemma model/path values are mapped to the Qwen defaults at config read time; custom model aliases, paths, server settings and timeouts remain intact.
-- The summary server now uses the Qwen4-compatible local llama.cpp build and rejects non-loopback or credential-bearing endpoints before sending session notes. Loopback calls bypass configured HTTP proxies.
-
 - `invoice.py` and `zd.py` declare their dependencies in a PEP 723 header, so `uv run --script` runs them without the project venv or packages in the default `python3`.
 
 - The PII block list is split in two. The tracked `hooks/pii-patterns.txt` now holds only generic patterns; real identifiers live in the gitignored `hooks/pii-patterns.local.txt`, which the pre-commit hook and `scripts/scan-pii.sh` load when present. Staging or tracking the local file is blocked.
