@@ -45,8 +45,8 @@
     "weekly_summaries": {
       "enabled": false,
       "base_url": "http://127.0.0.1:8086",
-      "model": "summarizer",
-      "model_path": "/Users/janedoe/models/narrator-bench/gemma-e2b/gemma-4-E2B-it-Q4_K_M.gguf",
+      "model": "qwen4-35b",
+      "server_path": "/Users/you/Documents/Projects/LLM/.build/llama.cpp/build/bin/llama-server",
       "log_path": "/tmp/zd-summary-server.log",
       "timeout_seconds": 30
     }

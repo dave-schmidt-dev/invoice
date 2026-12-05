@@ -8,7 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 from click.testing import CliRunner
 import zd
+import zd_summary as summary_impl
 from tests.zd_invoice_fixture import ZdInvoiceFixtureMixin
+
+
+@contextlib.contextmanager
+def _noop_summary_server(settings):
+    yield
+
 
 class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
 
@@ -104,11 +111,9 @@ class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
             config_path.write_text(json.dumps(config), encoding="utf-8")
             runner = CliRunner()
 
-            with patch.object(
-                zd,
-                "summarize_week_with_local_gemma",
-                return_value="Configured local summary",
-            ):
+            with patch.object(zd, "_summary_server_context", _noop_summary_server), \
+                 patch.object(zd, "summarize_week_with_local_qwen",
+                              return_value="Configured local summary"):
                 result = runner.invoke(
                     zd.cli,
                     ["invoice", "acme", "--month", "2026-04", "--date", "2026-04-30"],
@@ -116,18 +121,16 @@ class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
                 )
 
         self.assertEqual(result.exit_code, 0, msg=result.output)
-        self.assertIn("Summarizing weekly line items with local Gemma model", result.output)
+        self.assertIn("Summarizing weekly line items with local Qwen4 model", result.output)
 
     def test_invoice_summary_flag_overrides_disabled_config(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             self._seed_invoice_data(tmpdir)
             runner = CliRunner()
 
-            with patch.object(
-                zd,
-                "summarize_week_with_local_gemma",
-                return_value="Forced local summary",
-            ):
+            with patch.object(zd, "_summary_server_context", _noop_summary_server), \
+                 patch.object(zd, "summarize_week_with_local_qwen",
+                              return_value="Forced local summary"):
                 result = runner.invoke(
                     zd.cli,
                     [
@@ -143,7 +146,7 @@ class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
                 )
 
         self.assertEqual(result.exit_code, 0, msg=result.output)
-        self.assertIn("Summarizing weekly line items with local Gemma model", result.output)
+        self.assertIn("Summarizing weekly line items with local Qwen4 model", result.output)
 
     def test_is_loopback_host_recognizes_local_spellings(self):
         self.assertTrue(zd._is_loopback_host("127.0.0.1"))
@@ -155,10 +158,9 @@ class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
         self.assertFalse(zd._is_loopback_host("example.com"))
         self.assertFalse(zd._is_loopback_host(""))
 
-    def test_invoice_warns_when_summary_endpoint_is_non_loopback(self):
-        """Summaries enabled with a LAN base_url must warn exactly once that
-        client session notes will leave the machine. _summary_server_context
-        is patched to a no-op so no real server is contacted."""
+    def test_invoice_rejects_non_loopback_summary_endpoint_without_network_io(self):
+        """Summaries configured for a LAN endpoint must be refused without
+        sending client session notes off this machine."""
         with tempfile.TemporaryDirectory() as tmpdir:
             self._seed_invoice_data(tmpdir)
             config_path = Path(tmpdir) / ".invoice_config.json"
@@ -173,9 +175,7 @@ class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
                 yield
 
             with patch.object(zd, "_summary_server_context", _noop_server_context), \
-                 patch.object(
-                     zd, "summarize_week_with_local_gemma", return_value="Remote summary"
-                 ):
+                 patch.object(summary_impl, "_urlopen_loopback") as mock_urlopen:
                 result = runner.invoke(
                     zd.cli,
                     ["invoice", "acme", "--month", "2026-04", "--date", "2026-04-30"],
@@ -183,10 +183,10 @@ class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
                 )
 
             self.assertEqual(result.exit_code, 0, msg=result.output)
-            self.assertIn("non-local endpoint", result.output)
+            self.assertIn("will be rejected", result.output)
             self.assertIn("http://192.168.1.50:8086", result.output)
-            # Fires exactly once per run, not once per week (two weeks are in scope here).
-            self.assertEqual(result.output.count("non-local endpoint"), 1)
+            self.assertIn("Weekly summary unavailable for Apr 1", result.output)
+            mock_urlopen.assert_not_called()
 
     def test_invoice_does_not_warn_for_loopback_summary_endpoint(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -204,7 +204,7 @@ class ZdSummaryCliTests(ZdInvoiceFixtureMixin, unittest.TestCase):
 
             with patch.object(zd, "_summary_server_context", _noop_server_context), \
                  patch.object(
-                     zd, "summarize_week_with_local_gemma", return_value="Local summary"
+                     zd, "summarize_week_with_local_qwen", return_value="Local summary"
                  ):
                 result = runner.invoke(
                     zd.cli,

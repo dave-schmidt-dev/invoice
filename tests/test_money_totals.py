@@ -91,7 +91,7 @@ class MoneyTotalsTests(unittest.TestCase):
                 "weekly_summaries": {
                     "enabled": False,
                     "base_url": "http://127.0.0.1:8001",
-                    "model": "mlx-community/gemma-4-26b-a4b-it-4bit",
+                    "model": "qwen4-35b",
                     "timeout_seconds": 30,
                 }
             },

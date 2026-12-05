@@ -22,15 +22,10 @@ Usage:
     zd clients
 """
 
-import contextlib
 import logging
-import shutil  # noqa: F401 - tests patch zd.shutil.which
 import sqlite3
 import sys
 import os
-import urllib.error
-import urllib.parse
-import urllib.request
 from datetime import date
 from pathlib import Path
 
@@ -44,9 +39,12 @@ from zd_store import (  # noqa: E402,F401 - moved to zd_store.py
     BACKFILL_SESSIONS, SEED_CLIENTS, _due_date_str, _month_bounds,
 )
 from zd_summary import (  # noqa: E402,F401 - moved to zd_summary.py
-    LOCAL_SUMMARY_STARTUP_TIMEOUT, WeekSummaryError, SummaryServerError,
+    LOCAL_SUMMARY_STARTUP_TIMEOUT, LOCAL_SUMMARY_SERVER_PATH,
+    QWEN4_FIRST_SHARD, WeekSummaryError, SummaryServerError,
     _clean_week_summary, _weekly_summary_config, _parse_host_port, _is_loopback_host,
-    summarize_week_with_local_gemma, group_sessions_by_week,
+    _is_loopback_url, summarize_week_with_local_gemma, summarize_week_with_local_qwen,
+    _server_alive, _spawn_summary_server, _wait_for_summary_server,
+    _shutdown_summary_server, _summary_server_context, group_sessions_by_week,
 )
 from zd_reconcile import (  # noqa: E402,F401 - moved to zd_reconcile.py
     _converge_db_to_csv, _load_invoice,
@@ -300,126 +298,6 @@ def _sync_client_to_config(name):
         })
         _backup_file(CONFIG_FILE)
         inv_mod._atomic_write_json(CONFIG_FILE, config)
-
-
-def _server_alive(base_url, timeout=2.0):
-    """Return True if base_url responds 200 on /health."""
-    try:
-        with urllib.request.urlopen(
-            f"{base_url.rstrip('/')}/health", timeout=timeout
-        ) as resp:
-            return resp.status == 200
-    except Exception:
-        return False
-
-
-def _spawn_summary_server(model_path, base_url, alias, log_path):
-    """Spawn llama-server in the background with megalodon's locked argv
-    pattern. Returns the Popen handle. Raises SummaryServerError if the
-    binary or model file are missing."""
-    import shutil
-    import subprocess
-    if not shutil.which("llama-server"):
-        raise SummaryServerError(
-            "llama-server not found on PATH (brew install llama.cpp)."
-        )
-    if not Path(model_path).exists():
-        raise SummaryServerError(
-            f"summary model GGUF not found at {model_path}. "
-            f"Set zd.weekly_summaries.model_path in ~/.invoice_config.json "
-            f"or ZD_SUMMARY_MODEL_PATH env var."
-        )
-    host, port = _parse_host_port(base_url)
-    Path(log_path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Owner-only (0600): this log captures llama-server's stdout/stderr, which
-    # can include client session notes sent for summarization (INV-1). Create
-    # via os.open so the mode applies at creation time (bypassing umask), then
-    # best-effort chmod in case the file already existed with looser perms
-    # from before this hardening (a chmod failure here must not crash spawn).
-    fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    log_file = os.fdopen(fd, "ab", buffering=0)
-    try:
-        os.chmod(log_path, 0o600)
-    except OSError:
-        pass
-    return subprocess.Popen(
-        [
-            "llama-server",
-            "-m", str(model_path),
-            "--alias", alias,
-            "--jinja",
-            "--chat-template-kwargs", '{"enable_thinking":false}',
-            "-ngl", "99",
-            "-c", "8192",
-            "--host", host,
-            "--port", port,
-        ],
-        stdout=log_file,
-        stderr=log_file,
-        start_new_session=True,  # decouple from zd's signal group
-    )
-
-
-def _wait_for_summary_server(base_url, timeout=LOCAL_SUMMARY_STARTUP_TIMEOUT, poll_interval=0.25):
-    """Block until base_url's /health returns 200 or timeout. Raises on timeout."""
-    import time as _time
-    deadline = _time.monotonic() + timeout
-    while _time.monotonic() < deadline:
-        if _server_alive(base_url, timeout=1.0):
-            return
-        _time.sleep(poll_interval)
-    raise SummaryServerError(
-        f"llama-server at {base_url} did not become ready within {timeout:.0f}s"
-    )
-
-
-def _shutdown_summary_server(proc, timeout=10.0):
-    """Terminate a spawned server. SIGTERM first, then SIGKILL if it lingers."""
-    import subprocess
-    try:
-        proc.terminate()
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        try:
-            proc.wait(timeout=5.0)
-        except Exception:
-            pass
-    except Exception:
-        pass
-
-
-@contextlib.contextmanager
-def _summary_server_context(summary_settings):
-    """Ensure llama-server is up for the duration of the block.
-
-    - If a server is already responding at base_url, use it as-is. Do NOT
-      shut it down on exit — it belongs to someone else.
-    - Otherwise spawn llama-server with the configured GGUF model, wait
-      for /health to pass, and terminate it when the block exits."""
-    base_url = summary_settings["base_url"]
-    we_started = False
-    proc = None
-    if not _server_alive(base_url):
-        click.echo("  Starting local llama-server for summaries (cold start)...")
-        proc = _spawn_summary_server(
-            model_path=summary_settings["model_path"],
-            base_url=base_url,
-            alias=summary_settings["model"],
-            log_path=summary_settings["log_path"],
-        )
-        we_started = True
-        try:
-            _wait_for_summary_server(base_url)
-        except SummaryServerError:
-            _shutdown_summary_server(proc)
-            raise
-    try:
-        yield
-    finally:
-        if we_started and proc is not None:
-            click.echo("  Stopping local llama-server.")
-            _shutdown_summary_server(proc)
 
 
 # ---------------------------------------------------------------------------
