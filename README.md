@@ -205,7 +205,7 @@ Sessions are grouped into weekly line items (Monday-anchored, year-inclusive so 
     "base_url": "http://127.0.0.1:8086",
     "model": "summarizer",
     "model_path": "/Users/you/models/narrator-bench/gemma-e2b/gemma-4-E2B-it-Q4_K_M.gguf",
-    "log_path": "/Users/you/Documents/Projects/invoice/.logs/zd-summary-server.log",
+    "log_path": "/Users/you/Developer/Projects/invoice/.logs/zd-summary-server.log",
     "timeout_seconds": 30
   }
 }
