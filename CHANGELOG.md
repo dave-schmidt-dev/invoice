@@ -12,9 +12,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ### Added
 
-- The pre-commit hook also runs `ruff check --select F401` on staged Python files so unused imports and stale re-exports cannot regrow (skipped with a notice when ruff is not installed).
+- The pre-commit hook checks staged source size, runs Ruff F401 against staged Python blobs, and preserves the PII guard. A new pre-push hook runs verbose unittest discovery with the project venv and blocks on a missing interpreter or failing tests.
+- A reusable stdlib file-size checker warns above 500 lines and blocks above 800 unless a reasoned exception is staged.
 
 ### Changed
+
+- Invoice tests are grouped by billing behavior with shared disposable fixtures, preserving their assertions and isolation.
 
 - `invoice.py` and `zd.py` declare their dependencies in a PEP 723 header, so `uv run --script` runs them without the project venv or packages in the default `python3`.
 
@@ -43,3 +46,7 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
   use `zd paid <N>`, so the CSV ledger and `zd status` can no longer disagree. CSV-only
   (legacy) invoices and machines without a zd database behave as before. If the zd database
   exists but cannot be read, the command fails closed.
+
+### Security
+
+- Pre-commit failures report matching line counts, file names and failure categories without echoing sensitive added lines.

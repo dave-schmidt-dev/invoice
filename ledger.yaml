@@ -20,7 +20,9 @@ resolutions:                             # INV-x: {resolved_at_date: "YYYY-MM-DD
       DB-authoritative write ordering (SQLite COMMIT is the single point of no
       return; CSV/PDF are projections) plus `zd reconcile [--fix]` and silent
       auto-convergence that heal only the benign DB-ahead-of-CSV direction,
-      never CSV-ahead-of-DB. Gate: tests/test_invoice_transaction_integrity.py (11).
+      never CSV-ahead-of-DB. Gates: tests/test_invoice_transaction_integrity.py (4)
+      and tests/test_reconcile_convergence.py (7), split by behavior with all
+      original assertions preserved in the 2026-10-19 health fix.
   INV-3:
     resolved_at_date: "2026-07-09"
     note: >-
